@@ -1,0 +1,123 @@
+# Example configuration for AI Router (copy to config.yaml and set your env vars)
+# Run with: AI_ROUTER_CONFIG=./config.yaml python -m app.main
+
+server:
+  host: 127.0.0.1
+  port: 8890
+  admin_token: ""
+
+timeouts:
+  connect_sec: 10
+  read_sec: 120
+  health_cache_sec: 30
+  health_interval_sec: 60
+  health_probe_sec: 8
+
+retry:
+  max_retries: 2
+  backoff_sec: [1, 2]
+
+circuit:
+  failure_threshold: 3
+  cooldown_sec: 30
+  max_cooldown_sec: 300
+  probe_interval_sec: 10
+
+cost_guard:
+  paid_fallback_enabled: true
+  max_paid_fallback_requests_per_hour: 100
+  max_paid_fallback_requests_per_day: 500
+  paid_providers:
+    - openai
+    - deepseek
+  exempt_aliases:
+    - smart
+    - fallback
+
+pii_guard:
+  enabled: true
+  redact_providers:
+    - openai
+    - openrouter
+
+business_guard:
+  enabled: true
+  domestic_providers:
+    - ollama
+    - deepseek
+
+providers:
+  ollama:
+    base_url: http://127.0.0.1:11434/v1
+    api_key: ollama
+    default_model: qwen2.5:14b
+    max_retries: 1
+    health:
+      url: http://127.0.0.1:11434/api/tags
+
+  deepseek:
+    base_url: https://api.deepseek.com/v1
+    api_key_env: DEEPSEEK_API_KEY
+    default_model: deepseek-chat
+    health:
+      url: https://api.deepseek.com/v1/models
+
+  openai:
+    base_url: https://api.openai.com/v1
+    api_key_env: OPENAI_API_KEY
+    default_model: gpt-4o-mini
+    health:
+      url: https://api.openai.com/v1/models
+
+aliases:
+  fast-free:
+    - ollama/qwen2.5:14b
+    - deepseek/deepseek-chat
+  smart:
+    - openai/gpt-4o-mini
+    - deepseek/deepseek-chat
+  fallback:
+    - deepseek/deepseek-chat
+
+roles:
+  fast:
+    candidates:
+      - ollama/qwen2.5:14b
+      - deepseek/deepseek-chat
+  coder:
+    candidates:
+      - openai/gpt-4o-mini
+      - deepseek/deepseek-chat
+  brain:
+    candidates:
+      - openai/gpt-4o-mini
+      - deepseek/deepseek-chat
+
+model_profiles:
+  ollama/qwen2.5:14b:
+    enabled: true
+    capability: 0.72
+    cost_score: 1.0
+    speed_score: 0.90
+    context_window: 32768
+    supports_tools: true
+  deepseek/deepseek-chat:
+    enabled: true
+    capability: 0.86
+    cost_score: 0.85
+    speed_score: 0.82
+    context_window: 65536
+    supports_tools: true
+  openai/gpt-4o-mini:
+    enabled: true
+    capability: 0.90
+    cost_score: 0.75
+    speed_score: 0.85
+    context_window: 128000
+    supports_tools: true
+
+router:
+  enabled: true
+  arena:
+    enabled: false
+    sample_rate: 0.03

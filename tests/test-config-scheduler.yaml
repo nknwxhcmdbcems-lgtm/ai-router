@@ -1,0 +1,185 @@
+# AI Router 测试实例配置 v3（调度层 e2e：8891 + mock 9911/9912/9913；不触碰生产 8890）
+# 用途：v1.3 多模型智能调度（router-* / routing / debug / fallback / 429 有界重试）
+# 启动：set AI_ROUTER_CONFIG=scripts\testkit\test-config-scheduler.yaml && python -m app.main
+server:
+  host: 127.0.0.1
+  port: 8891
+
+timeouts:
+  default_sec: 20
+  health_probe_sec: 3
+  health_cache_sec: 3
+  health_interval_sec: 30
+
+retry:
+  max_retries: 2
+  backoff_sec: [0.3, 0.3]
+
+circuit:
+  enabled: true
+  threshold: 10          # e2e 期间避免熔断干扰降级观察
+  cooldown_sec: 4
+  max_cooldown_sec: 16
+  probe_interval_sec: 2
+  probe_timeout_sec: 2
+
+cost_guard:
+  paid_fallback_enabled: false   # 调度 e2e 关闭付费护栏（另有专项）、避免干扰降级链断言
+  max_paid_fallback_requests_per_hour: 3
+  max_paid_fallback_requests_per_day: 8
+  paid_providers: [deepseek]
+  exempt_aliases: [smart]
+
+providers:
+  workbuddy:
+    type: openai
+    label: "TEST-WorkBuddy（mockA 9911）"
+    base_url: "http://127.0.0.1:9911/v1"
+    default_model: "deepseek-v4.1-flash"
+    models: ["deepseek-v4.1-flash"]
+    timeout_sec: 4
+    retry:
+      max_retries: 1
+    health:
+      url: "http://127.0.0.1:9911/health"
+  deepseek:
+    type: openai
+    label: "TEST-DeepSeek（mockB 9912）"
+    base_url: "http://127.0.0.1:9912/v1"
+    default_model: "deepseek-flash"
+    models: ["deepseek-flash"]
+    timeout_sec: 4
+    health:
+      url: "http://127.0.0.1:9912/health"
+  gpt:
+    type: openai
+    label: "TEST-GPT（mockC 9913）"
+    base_url: "http://127.0.0.1:9913/v1"
+    default_model: "gpt-codex"
+    models: ["gpt-codex"]
+    timeout_sec: 4
+    health:
+      url: "http://127.0.0.1:9913/health"
+
+aliases:
+  fast-free:
+    description: "TEST：主 workbuddy（mockA），降级 deepseek（mockB）"
+    primary: "workbuddy/deepseek-v4.1-flash"
+    fallback: ["deepseek/deepseek-flash"]
+  smart:
+    description: "TEST：主 gpt（mockC）"
+    primary: "gpt/gpt-codex"
+    fallback: ["deepseek/deepseek-flash"]
+  fallback:
+    description: "TEST：显式 deepseek（mockB）"
+    primary: "deepseek/deepseek-flash"
+    fallback: []
+
+# ============ v1.3 调度层（与生产同构；模型名指向 mock） ============
+model_profiles:
+  workbuddy/deepseek-v4.1-flash:
+    provider: workbuddy
+    abilities: {reasoning: 6, coding: 6, writing: 7, extract: 8, tool_use: 6, long_context: 6}
+    cost_level: 1
+    speed_level: 9
+    context_window: 128000
+    supports_tools: true
+    pricing: {input_per_1m: 0, output_per_1m: 0}
+    enabled: true
+  gpt/gpt-codex:
+    provider: gpt
+    abilities: {reasoning: 9, coding: 9, writing: 8, extract: 6, tool_use: 3, long_context: 7}
+    cost_level: 4
+    speed_level: 4
+    context_window: 128000
+    supports_tools: false
+    supports_json: false
+    pricing: {input_per_1m: 0, output_per_1m: 0}
+    enabled: true
+  deepseek/deepseek-flash:
+    provider: deepseek
+    abilities: {reasoning: 7, coding: 7, writing: 7, extract: 7, tool_use: 6, long_context: 7}
+    cost_level: 8
+    speed_level: 6
+    context_window: 128000
+    supports_tools: true
+    pricing: {input_per_1m: null, output_per_1m: null}
+    enabled: true
+
+roles:
+  brain:
+    description: "TEST"
+    primary: "gpt/gpt-codex"
+    fallback: ["deepseek/deepseek-flash"]
+  fast:
+    description: "TEST"
+    primary: "workbuddy/deepseek-v4.1-flash"
+    fallback: ["deepseek/deepseek-flash"]
+  cheap:
+    description: "TEST"
+    primary: "workbuddy/deepseek-v4.1-flash"
+    fallback: ["deepseek/deepseek-flash"]
+  coder:
+    description: "TEST"
+    primary: "gpt/gpt-codex"
+    fallback: ["workbuddy/deepseek-v4.1-flash", "deepseek/deepseek-flash"]
+  review:
+    description: "TEST"
+    primary: "deepseek/deepseek-flash"
+    fallback: ["gpt/gpt-codex"]
+
+router:
+  enabled: true
+  model_prefix: router
+  strict_mode: false
+  role_map:
+    chat: fast
+    rewrite: fast
+    summary: fast
+    extract: fast
+    translation: fast
+    tool_call: fast
+    data_processing: cheap
+    classification: cheap
+    coding: coder
+    debugging: coder
+    planning: brain
+    reasoning: brain
+    research: brain
+    agent_decision: brain
+    long_context: brain
+  scoring:
+    enabled: true
+    modulate_by_sensitivity: true
+    history_prior: 0.75
+    stats_cache_sec: 1
+    load_soft_cap: 3
+    latency_ceiling_ms: 60000
+    weights:
+      default:          {ability: 0.40, history: 0.20, latency: 0.15, cost: 0.10, health: 0.10, load: 0.05}
+      coding:           {ability: 0.50, history: 0.20, latency: 0.10, cost: 0.05, health: 0.10, load: 0.05}
+      data_processing:  {ability: 0.30, history: 0.15, latency: 0.10, cost: 0.30, health: 0.10, load: 0.05}
+      reasoning:        {ability: 0.45, history: 0.25, latency: 0.05, cost: 0.05, health: 0.15, load: 0.05}
+      chat:             {ability: 0.35, history: 0.15, latency: 0.25, cost: 0.15, health: 0.05, load: 0.05}
+  classifier:
+    long_context_tokens: 24000
+    jev:
+      enabled: false
+      mode: "off"
+      base_url: "https://api.example.invalid/v1"
+      timeout_ms: 1500
+      confidence_min: 0.6
+      score_margin: 2
+      min_chars: 12
+      max_state_chars: 1200
+      roles: ["brain", "fast", "cheap", "coder"]
+  arena:
+    enabled: false
+    sample_rate: 0.0
+
+logging:
+  dir: "logs-testkit"
+  sqlite: true
+
+security:
+  admin_token: ""
